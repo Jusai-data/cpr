@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include <stdio.h>
 #include <sys/stat.h>
 #include <errno.h>
@@ -8,6 +9,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+int copy_directory(const char *source, const char *dist);
 
 char *join_path(const char *dir, const char *name) {
     size_t dir_length = strlen(dir);
@@ -145,6 +148,8 @@ int copy_entry(const char *source_dir, const char *dist_dir, const char *name) {
 
     if (S_ISREG(info.st_mode)) {
         result = copy_file(source_path, dist_path);
+    } else if (S_ISDIR(info.st_mode)) {
+        result = copy_directory(source_path, dist_path);
     } else {
         result = 0;
     }
@@ -154,6 +159,37 @@ int copy_entry(const char *source_dir, const char *dist_dir, const char *name) {
         free(source_path);
 
         return result;
+}
+
+int check_dir_relationship(const char *source, const char *dist) {
+    char *real_source = realpath(source, NULL);
+    if (real_source == NULL) {
+        perror(source);
+        return 1;
+    }
+
+    char *real_dist = realpath(dist, NULL);
+    if (real_dist == NULL) {
+        perror(dist);
+        free(real_source);
+        return 1;
+    }
+
+    size_t source_length = strlen(real_source);
+    int result = 0;
+
+    if (strcmp(real_source, real_dist) == 0) {
+        fprintf(stderr, "Source and dest are the same dir\n");
+        result = 1;
+    } else if (strncmp(real_source, real_dist, source_length) == 0 && (source_length == 1 || real_dist[source_length] == '/')) {
+        fprintf(stderr, "Dest is insade the source dir\n");
+        result = 1;
+    }
+
+    free(real_dist);
+    free(real_source);
+
+    return result;
 }
 
 int copy_directory(const char *source, const char *dist) {
@@ -168,6 +204,14 @@ int copy_directory(const char *source, const char *dist) {
 
     if (mkdir(dist, 0777) == -1) {
         perror(dist);
+        goto cleanup;
+    }
+
+    if (check_dir_relationship(source, dist) != 0) {
+        if (rmdir(dist) == -1) {
+            perror(dist);
+        }
+
         goto cleanup;
     }
 
