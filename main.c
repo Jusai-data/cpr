@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <dirent.h>
 
 int copy_file(const char *source, const char *dist) {
     int result = 1;
@@ -79,6 +80,31 @@ int copy_file(const char *source, const char *dist) {
         return result;
 }
 
+int copy_directory(const char *source, const char *dist) {
+    DIR *directory = opendir(source);
+    if (directory == NULL) {
+        perror(source);
+        return 1;
+    }
+
+    int result = 1;
+
+    if (mkdir(dist, 0777) == -1) {
+        perror(dist);
+        goto cleanup;
+    }
+
+    result = 0;
+
+    cleanup:
+        if (closedir(directory) == -1) {
+            perror(source);
+            result = 1;
+        }
+
+        return result;
+}
+
 int main(int argc, char *argv[]) {
     if (argc != 3) {
         fprintf(stderr, "Usage: %s /abs_path/source /abs_path/dist\n", argv[0]);
@@ -100,12 +126,12 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    if (!S_ISREG(source_info.st_mode)) {
-        fprintf(stderr, "%s: source must be regular file\n", source);
+    if (!S_ISDIR(source_info.st_mode)) {
+        fprintf(stderr, "%s: source must be directory\n", source);
         return 1;
     }
 
-    int res = copy_file(source, dist);
+    int res = copy_directory(source, dist);
     printf("Result: %d\n", res);
     
     return res;
