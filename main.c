@@ -9,6 +9,13 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+
+struct file_task {
+    const char *source;
+    const char *dist;
+    int result;
+};
 
 int copy_directory(const char *source, const char *dist);
 
@@ -115,6 +122,35 @@ int copy_file(const char *source, const char *dist) {
         return result;
 }
 
+void *file_worker(void *arg) {
+    struct file_task *task = arg;
+    task->result = copy_file(task->source, task->dist);
+
+    return NULL;
+}
+
+int copy_file_thread(const char *source, const char *dist) {
+    struct file_task task = {.source = source, .dist = dist, .result = 1};
+
+    pthread_t thread;
+
+    int error = pthread_create(&thread, NULL, file_worker, &task);
+
+    if (error != 0) {
+        fprintf(stderr, "pthread_create: %s\n", strerror(error));
+        return 1;
+    }
+
+    error = pthread_join(thread, NULL);
+
+    if (error != 0) {
+        fprintf(stderr, "pthread_join: %s\n", strerror(error));
+        exit(EXIT_FAILURE);
+    }
+
+    return task.result;
+}
+
 int copy_entry(const char *source_dir, const char *dist_dir, const char *name) {
     int result = 1;
     
@@ -147,7 +183,7 @@ int copy_entry(const char *source_dir, const char *dist_dir, const char *name) {
     }
 
     if (S_ISREG(info.st_mode)) {
-        result = copy_file(source_path, dist_path);
+        result = copy_file_thread(source_path, dist_path);
     } else if (S_ISDIR(info.st_mode)) {
         result = copy_directory(source_path, dist_path);
     } else {
