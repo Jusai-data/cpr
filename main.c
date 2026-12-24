@@ -9,6 +9,34 @@
 #include <stdlib.h>
 #include <string.h>
 
+char *join_path(const char *dir, const char *name) {
+    size_t dir_length = strlen(dir);
+    size_t name_length = strlen(name);
+
+    if (name_length > SIZE_MAX - 2 || dir_length > SIZE_MAX - name_length - 2) {
+        fprintf(stderr, "Path is too long\n");
+        return NULL;
+    }
+
+    size_t buffer_size = dir_length + name_length + 2;
+
+    char *path = malloc(buffer_size);
+    if (path == NULL) {
+        perror("malloc");
+        return NULL;
+    }
+
+    const char *slash = "/";
+
+    if (dir_length > 0 && dir[dir_length - 1] == '/') {
+        slash = "";
+    }
+
+    snprintf(path, buffer_size, "%s%s%s", dir, slash, name);
+
+    return path;
+}
+
 int copy_file(const char *source, const char *dist) {
     int result = 1;
     int dist_fd = -1;
@@ -84,6 +112,50 @@ int copy_file(const char *source, const char *dist) {
         return result;
 }
 
+int copy_entry(const char *source_dir, const char *dist_dir, const char *name) {
+    int result = 1;
+    
+    char *source_path = join_path(source_dir, name);
+    if (source_path == NULL) {
+        return 1;
+    }
+
+    char *dist_path = join_path(dist_dir, name);
+    if (dist_path == NULL)  {
+        free(source_path);
+        return 1;
+    }
+
+    struct stat info;
+
+    if (lstat(source_path, &info) == -1) {
+        perror(source_path);
+        goto cleanup;
+    }
+
+    if (S_ISLNK(info.st_mode)) {
+        result = 0;
+        goto cleanup;
+    }
+
+    if (stat(source_path, &info) == -1) {
+        perror(source_path);
+        goto cleanup;
+    }
+
+    if (S_ISREG(info.st_mode)) {
+        result = copy_file(source_path, dist_path);
+    } else {
+        result = 0;
+    }
+
+    cleanup:
+        free(dist_path);
+        free(source_path);
+
+        return result;
+}
+
 int copy_directory(const char *source, const char *dist) {
     DIR *directory = opendir(source);
     if (directory == NULL) {
@@ -141,7 +213,9 @@ int copy_directory(const char *source, const char *dist) {
             continue;
         }
 
-        printf("Found: %s\n", current->d_name);
+       if (copy_entry(source, dist, current->d_name) != 0) {
+        goto cleanup;
+       }
     }
 
     result = 0;
