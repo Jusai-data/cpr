@@ -15,6 +15,9 @@ struct file_task {
     const char *source;
     const char *dist;
     int result;
+
+    pthread_t thread;
+    struct file_task *next;
 };
 
 int copy_directory(const char *source, const char *dist);
@@ -129,29 +132,59 @@ void *file_worker(void *arg) {
     return NULL;
 }
 
-int copy_file_thread(const char *source, const char *dist) {
-    struct file_task task = {.source = source, .dist = dist, .result = 1};
+int start_file_copy(char *source, char *dist, struct file_task **tasks) {
+    struct file_task *task = malloc(sizeof(*task));
 
-    pthread_t thread;
-
-    int error = pthread_create(&thread, NULL, file_worker, &task);
-
-    if (error != 0) {
-        fprintf(stderr, "pthread_create: %s\n", strerror(error));
+    if (task == NULL) {
+        perror("malloc");
         return 1;
     }
 
-    error = pthread_join(thread, NULL);
+    task->source = source;
+    task->dist = dist;
+    task->result = 1;
+    task->next = *tasks;
+
+    int error = pthread_create(&task->thread, NULL, file_worker, task);
 
     if (error != 0) {
-        fprintf(stderr, "pthread_join: %s\n", strerror(error));
-        exit(EXIT_FAILURE);
+        fprintf(stderr, "pthread_create: %s\n", strerror(error));
+        free(task);
+        return 1;
     }
 
-    return task.result;
+    *tasks = task;
+
+    return 0;
 }
 
-int copy_entry(const char *source_dir, const char *dist_dir, const char *name) {
+int wait_file_copies(struct file_task *tasks) {
+    int result = 0;
+
+    while (tasks != NULL) {
+        struct file_task *task = tasks;
+
+        int error = pthread_join(task->thread, NULL);
+
+        if (error != 0) {
+            fprintf(stderr, "pthread_join: %s\n", strerror(error));
+            exit(EXIT_FAILURE);
+        }
+
+        if (task->result != 0) {
+            result = 1;
+        }
+
+        tasks = task = task->next;
+
+        free(task->source);
+        free(task->dist);
+        free(task);
+    }
+
+    return result;
+}
+int copy_entry(const char *source_dir, const char *dist_dir, const char *name, struct file_task **tasks) {
     int result = 1;
     
     char *source_path = join_path(source_dir, name);
@@ -183,7 +216,11 @@ int copy_entry(const char *source_dir, const char *dist_dir, const char *name) {
     }
 
     if (S_ISREG(info.st_mode)) {
-        result = copy_file_thread(source_path, dist_path);
+        if (start_file_copy(source_path, dist_path, tasks) != 0) {
+            goto cleanup;
+        }
+
+        return 0;
     } else if (S_ISDIR(info.st_mode)) {
         result = copy_directory(source_path, dist_path);
     } else {
@@ -229,6 +266,7 @@ int check_dir_relationship(const char *source, const char *dist) {
 }
 
 int copy_directory(const char *source, const char *dist) {
+    struct file_task *tasks = NULL;
     DIR *directory = opendir(source);
     if (directory == NULL) {
         perror(source);
@@ -293,7 +331,7 @@ int copy_directory(const char *source, const char *dist) {
             continue;
         }
 
-       if (copy_entry(source, dist, current->d_name) != 0) {
+       if (copy_entry(source, dist, current->d_name, &tasks) != 0) {
         goto cleanup;
        }
     }
@@ -301,6 +339,10 @@ int copy_directory(const char *source, const char *dist) {
     result = 0;
 
     cleanup:
+        if (wait_file_copies(tasks) != 0) {
+            result = 1;
+        }
+        
         free(entry);
 
         if (closedir(directory) == -1) {
