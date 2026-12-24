@@ -1,9 +1,13 @@
+#define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <sys/stat.h>
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 int copy_file(const char *source, const char *dist) {
     int result = 1;
@@ -88,15 +92,63 @@ int copy_directory(const char *source, const char *dist) {
     }
 
     int result = 1;
+    struct dirent *entry = NULL;
 
     if (mkdir(dist, 0777) == -1) {
         perror(dist);
         goto cleanup;
     }
 
+    errno = 0;
+    long name_max = pathconf(source, _PC_NAME_MAX);
+    if (name_max == -1) {
+        if (errno != 0) {
+            perror(source);
+        } else {
+            fprintf(stderr, "%s: max.length filename\n", source);
+        }
+
+        goto cleanup;
+    }
+
+    if ((uintmax_t)name_max > SIZE_MAX - sizeof(struct dirent) - 1) {
+        fprintf(stderr, "%s: der entry buffer is too large\n", source);
+        goto cleanup;
+    }
+
+    size_t buffer_size = sizeof(struct dirent) + (size_t)name_max + 1;
+    entry = malloc(buffer_size);
+    if (entry == NULL) {
+        perror("malloc");
+        goto cleanup;
+    }
+
+    while (1) {
+        struct dirent *current = NULL;
+
+        int error = readdir_r(directory, entry, &current);
+
+        if (error != 0) {
+            fprintf(stderr, "%s: readdir_r %s\n", source, strerror(error));
+            goto cleanup;
+        }
+
+        if (current == NULL) {
+            break;
+        }
+
+        if (strcmp(current->d_name, ".") == 0 || strcmp(current->d_name, "..") == 0) {
+            continue;
+        }
+
+        printf("Found: %s\n", current->d_name);
+    }
+
     result = 0;
 
     cleanup:
+        free(entry);
+
         if (closedir(directory) == -1) {
             perror(source);
             result = 1;
